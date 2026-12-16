@@ -1,0 +1,84 @@
+"use client";
+import { useState, useEffect, useRef } from "react";
+import { doc, updateDoc } from "firebase/firestore";
+import { db } from "../../lib/firebase";
+
+export default function Aviator({ user, coins, setCoins }) {
+  const [multiplier, setMultiplier] = useState(1.0);
+  const [playing, setPlaying] = useState(false);
+  const [crashed, setCrashed] = useState(false);
+  const [stake, setStake] = useState(100);
+  const [crashPoint, setCrashPoint] = useState(0);
+  const [msg, setMsg] = useState("");
+  const intervalRef = useRef(null);
+
+  const startGame = async () => {
+    if (playing) return;
+    if (coins < stake) return setMsg("Not enough coins!");
+    // Generate crash point: 1.10x to 8x, mostly low
+    const crash = 1.1 + Math.random() * 6.9;
+    // Small chance of instant crash for realism
+    const finalCrash = Math.random() < 0.08 ? 1.0 + Math.random() * 0.3 : crash;
+    setCrashPoint(finalCrash);
+    setMultiplier(1.0);
+    setCrashed(false);
+    setPlaying(true);
+    setMsg(`Plane took off! Stake: ${stake} coins`);
+
+    // Deduct stake at start
+    const newCoins = coins - stake;
+    setCoins(newCoins);
+    await updateDoc(doc(db, "users", user.uid), { coins: newCoins });
+
+    intervalRef.current = setInterval(() => {
+      setMultiplier((prev) => {
+        const next = +(prev + 0.05 + prev * 0.02).toFixed(2);
+        if (next >= finalCrash) {
+          clearInterval(intervalRef.current);
+          setCrashed(true);
+          setPlaying(false);
+          setMsg(`💥 CRASHED at ${finalCrash.toFixed(2)}x! You lost ${stake} coins.`);
+          return finalCrash;
+        }
+        return next;
+      });
+    }, 100);
+  };
+
+  const cashOut = async () => {
+    if (!playing) return;
+    clearInterval(intervalRef.current);
+    const winAmount = Math.floor(stake * multiplier);
+    const newCoins = coins + winAmount;
+    setCoins(newCoins);
+    await updateDoc(doc(db, "users", user.uid), { coins: newCoins });
+    setPlaying(false);
+    setMsg(`✅ Cashed out at ${multiplier.toFixed(2)}x! You won ${winAmount} coins!`);
+  };
+
+  useEffect(() => () => clearInterval(intervalRef.current), []);
+
+  return (
+    <div style={{ border: "2px solid #000", padding: 16, borderRadius: 16, marginTop: 20, background: crashed ? "#FFE0E0" : "#E8F5E9" }}>
+      <h2>✈️ Kikombe Aviator — VIRTUAL ONLY</h2>
+      <div style={{ fontSize: 48, fontWeight: "bold", textAlign: "center", color: crashed ? "red" : "green" }}>
+        {multiplier.toFixed(2)}x
+      </div>
+      <p style={{ textAlign: "center" }}>{crashed ? "💥 CRASHED!" : playing ? "🛫 Flying..." : "Ready for takeoff"}</p>
+
+      <div style={{ display: "flex", gap: 8, justifyContent: "center", marginBottom: 10 }}>
+        {[50, 100, 200, 500].map(s => (
+          <button key={s} onClick={() => setStake(s)} style={{ padding: "8px 12px", background: stake === s ? "#000" : "#fff", color: stake === s ? "#fff" : "#000", borderRadius: 8 }}>{s}</button>
+        ))}
+      </div>
+
+      {!playing ? (
+        <button onClick={startGame} style={{ width: "100%", padding: 14, background: "#4CAF50", color: "#fff", border: "none", borderRadius: 10, fontSize: 16, fontWeight: "bold" }}>✈️ FLY — Bet {stake} Coins</button>
+      ) : (
+        <button onClick={cashOut} style={{ width: "100%", padding: 14, background: "#FF9800", color: "#fff", border: "none", borderRadius: 10, fontSize: 16, fontWeight: "bold" }}>💰 CASH OUT — {Math.floor(stake * multiplier)} Coins</button>
+      )}
+      {msg && <p style={{ textAlign: "center", marginTop: 10 }}>{msg}</p>}
+      <p style={{ fontSize: 12, textAlign: "center", color: "#666" }}>VIRTUAL COINS ONLY. No real money. No cash-out to M-Pesa.</p>
+    </div>
+  );
+}
